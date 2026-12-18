@@ -1,4 +1,4 @@
-// Photos recadrées (dossier images/, une par n° eBay)
+// Photos recadrées, une par n° eBay, à la racine du site
 const IMG = p => `${p.id}.jpg`;
 
 // Affiche à la une
@@ -19,14 +19,19 @@ function initialLang() {
 let lang = initialLang();
 const t = k => UI[lang][k];
 const typo = s => s.replace(/'/g, "’");
-const EUR = n => new Intl.NumberFormat(lang === "fr" ? "fr-FR" : "en-IE", { style: "currency", currency: "EUR", maximumFractionDigits: 0 }).format(n);
+const EUR = n => { const d = Number.isInteger(n) ? 0 : 2; return new Intl.NumberFormat(lang === "fr" ? "fr-FR" : "en-IE", { style: "currency", currency: "EUR", minimumFractionDigits: d, maximumFractionDigits: d }).format(n); };
 const EBAY = id => `https://www.ebay.${lang === "fr" ? "fr" : "com"}/itm/${id}`;
 
-const POSTERS = CATALOGUE.map(([id, titre, artiste, annee, categorie, prix, img, entoilee]) => {
+const TOUS = CATALOGUE.map(([id, titre, artiste, annee, categorie, prix, img, entoilee]) => {
   const a = ARTISTES[artiste];
   return { id, titreFr: typo(titre), titreEn: typo(titreEN(titre)), cle: artiste, artiste: a ? a.nom : "",
            annee, categorie, prix, img, entoilee };
 });
+let POSTERS = TOUS; // sans les affiches vendues, une fois prix.json chargé
+
+// Prix et disponibilité à jour depuis eBay : prix.json, écrit toutes les 2 h par l'action GitHub « Prix eBay ».
+// Lu sur raw.githubusercontent.com pour avoir la dernière version sans attendre la republication du site.
+const PRIX_URL = "https://raw.githubusercontent.com/histoiredaffiches/histoiredaffiches.github.io/main/prix.json";
 const L = {
   titre: p => lang === "fr" ? p.titreFr : p.titreEn,
   annee: p => lang === "fr" ? p.annee : anneeEN(p.annee),
@@ -72,8 +77,9 @@ function applyStatic() {
 }
 
 // Affiche à la une
-const hero = POSTERS.find(p => p.id === HERO_ID) || [...POSTERS].sort((a, b) => b.prix - a.prix)[0];
+let hero;
 function renderHero() {
+  hero = POSTERS.find(p => p.id === HERO_ID) || [...POSTERS].sort((a, b) => b.prix - a.prix)[0];
   const h = document.getElementById("hero");
   const custom = hero.id === HERO_ID;
   h.innerHTML = `
@@ -183,7 +189,10 @@ document.getElementById("v-prev").onclick = () => step(-1);
 document.getElementById("v-next").onclick = () => step(1);
 viewer.addEventListener("close", () => {
   document.body.style.overflow = "";
-  history.replaceState(null, "", location.pathname + location.search);
+  const u = new URL(location.href);
+  u.searchParams.delete("affiche");
+  u.hash = "";
+  history.replaceState(null, "", u);
 });
 viewer.addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") step(-1);
@@ -211,6 +220,21 @@ search.oninput = renderGrid;
 sort.onchange = renderGrid;
 render();
 
-// Lien direct vers une affiche : …/?lang=en#295320546442 (pour Instagram et Pinterest)
-const direct = POSTERS.find(p => p.id === location.hash.slice(1));
+// Lien direct vers une affiche : …/?affiche=295320546442 (Pinterest) ou …/?lang=en#295320546442 (Instagram)
+const cible = new URLSearchParams(location.search).get("affiche") || location.hash.slice(1);
+const direct = POSTERS.find(p => p.id === cible);
 if (direct) openPiece(direct, visible);
+
+// Puis on applique les prix eBay du moment et on retire les affiches vendues
+fetch(PRIX_URL, { cache: "no-store" })
+  .catch(() => fetch("prix.json", { cache: "no-store" }))
+  .then(r => r.ok ? r.json() : null)
+  .then(d => {
+    if (!d || !d.prix) return;
+    const vendus = new Set(d.vendus || []);
+    TOUS.forEach(p => { if (typeof d.prix[p.id] === "number") p.prix = d.prix[p.id]; });
+    const dispo = TOUS.filter(p => !vendus.has(p.id));
+    if (dispo.length) POSTERS = dispo;
+    render();
+  })
+  .catch(() => {}); // pas de prix.json : on garde les prix de posters.js
